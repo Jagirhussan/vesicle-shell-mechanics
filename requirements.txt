@@ -1,5 +1,4 @@
-# Direct dependencies of model.py / analysis.py / figures.py.
-# Python >= 3.10 required (tested on 3.10).
+# Numerical analysis and figure generation (Python 3.10+).
 numpy>=1.24
 scipy>=1.10
 pandas>=2.0

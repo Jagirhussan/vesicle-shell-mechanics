@@ -1,144 +1,82 @@
 # Vesicle shell mechanics
 
-Minimal, verifiable code and data release for the manuscript
-**“Clustering-induced softening through non-affine relaxation in heterogeneous spherical networks”**.
-The model is an idealised, athermal,
-permanently bonded central-force network on a sphere with prescribed *stiff*
-and *soft* node classes. Uniform radial dilation defines an exact **affine
-stiffness inventory** `K_aff`; subsequent tangential relaxation at fixed node
-radius defines a protocol-specific **relaxed energy curvature** `K_rel`; their
-difference `L = K_aff − K_rel` measures relaxation loss. The paper's central
-result is that clustering stiff nodes can raise the affine inventory and yet
-*soften* the relaxed shell (`ΔK_rel < 0`) because relaxation loss grows faster.
-The node labels are mechanical classes, not measured lipid phases; the node
-fraction is not a molar fraction; nothing here predicts a native-vesicle
-modulus, stress field, delivery performance or rupture.
+Code and data for *Clustering-induced softening through non-affine relaxation in heterogeneous spherical networks*. The model dilates a permanently bonded spring network and lets its nodes relax on the target sphere. Periodic planar networks provide a comparison at the same reference area and node density. In both geometries the central question is whether the increase in relaxation loss caused by clustering exceeds the increase in affine stiffness.
 
-## What is in this repository
+## Reproduce the figures and tables
 
-- **`model.py`** — the physical model in one readable file: deterministic
-  Fibonacci-sphere geometry and frozen distance-cutoff spring graph, the
-  archived SEEDED (cluster-growth) / SPONTANEOUS (uniform-random) label
-  generators with explicit seeds, harmonic/arithmetic interface stiffness,
-  SciPy L-BFGS-B relaxation constrained to the target sphere, exact affine
-  curvature, the F1/F2/F3 curvature estimators, the independent
-  tangent-space (constrained-Hessian) check, the D2 length-bin stiffness
-  shuffle and D1 density constructions, plus `self-test` / `example` / `run`
-  command-line modes. OpenMM is optional and used only as an energy/force
-  spot check.
-- **`analysis.py`** — verifies the canonical data (`check`) and regenerates
-  every manuscript-level table and statistic (`build`): clustered-vs-random
-  contrasts, 15 000-draw map bootstrap (seed 20261020), class-resolved local
-  bond/node mechanics, the D2 parent-level counterfactual, D1 density
-  controls, fit-sensitivity and tangent checks, and an acceptance cross-check
-  against the published numbers. Never starts a simulation.
-- **`figures.py`** — regenerates all five main figures and three SI figures as
-  vector PDFs from `data/` + `results/` only.
-- **`data/`** — canonical inputs (see below). Everything needed for Tier-1
-  (figure/table) reproduction; compact representative arrays for Tier-2
-  spot checks.
+Run these commands from the directory containing this README, with Python 3.10 or later.
 
-## Install
-
-Python 3.10+ with:
-
-```bash
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt      # numpy, scipy, pandas, matplotlib
+```sh
+python -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements.txt
+python analysis.py check
+python analysis.py build
+python figures.py
 ```
 
-`openmm` is optional (energy/force cross-check only; reported as SKIPPED when
-absent — never silently passed).
+The figures command reads the saved data and results, including the spectral summaries supplied in `results/modes/`. By default it writes the 27 vector PDFs for Figures 1–7 to `figures/`. Use `--group spherical` for Figures 1–5 or `--group modes` for Figures 6–7. Multi-panel figures use filenames such as `fig02a_factorial.pdf`. Fig. 7 is a single plot, `fig07_compliance.pdf`.
 
-## Quickstart (minutes, no simulation)
+`analysis.py check` verifies the spherical input hashes and refits the saved strain curves. `analysis.py build` computes the spherical contrasts and tables and compares them with the rounded manuscript values. To regenerate the mesh baselines and bootstrap summaries underlying Figs. 6–7 and Tables A5–A6 from the saved per-map arrays, run:
 
-```bash
-python analysis.py check --data data          # hashes, schemas, refits, invariants
-python analysis.py build --data data --out results   # tables + figure sources + acceptance check
-python figures.py --data data --results results --out figures
+```sh
+OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 OMP_NUM_THREADS=1 python analysis.py modes
 ```
 
-Expected outputs: `results/*.csv` (tables `table_primary`-style sources,
-`acceptance_crosscheck.csv` — 130/130 manuscript-value checks — and per-figure
-sources) and 35 vector figure panels in `figures/` — one PDF per subplot,
-named with the panel letter (fig01a_model.pdf, fig01b_model.pdf, …
-fig02a_local–fig02i_local, fig03a–d_factorial, fig04a–c_shuffle,
-fig05a–d_density, figS01a/b_fits, figS02a–d_local_sensitivity,
-figS03a–f_distributions).
+| Manuscript item | Data and figure sources |
+| --- | --- |
+| Fig. 1. Reference maps and imposed dilation | `data/representative_states.npz` supplies the two maps. The model schematic is drawn by `fig01` in `figures.py`. |
+| Fig. 2. Factorial contrasts and affine contributions | `results/fig2_factorial_contrasts.csv`, `results/fig2_affine_classes.csv` |
+| Fig. 3. Local deformation and global competition | `data/representative_states.npz`, `results/fig3_class_means.csv`, `results/fig3_local_contrasts.csv` |
+| Fig. 4. Length-stratified stiffness shuffles | `results/fig4_parents.csv`, `results/fig4_children.csv`, `results/fig4_contrasts.csv` |
+| Fig. 5. Density and connectivity | `data/density_controls.csv`, `results/fig5_contrasts.csv` |
+| Fig. 6. Relaxed contrasts and cumulative spectral loss | `results/modes/architecture_contrasts.csv`, `results/modes/cumulative_curves.csv` |
+| Fig. 7. Force-imbalance drive and compliance | `results/modes/map_metrics.csv`, filtered to spherical harmonic parents and their children |
+| Tables 1–2. Biological interpretation and study design | Descriptive tables in the manuscript |
+| Table 3. Class-resolved bond strain | `results/table_local_strain.csv` |
+| Tables A1–A4. Factorial, shuffle, density and fit-window comparisons | `results/table_factorial.csv`, `results/table_shuffle.csv`, `results/table_density.csv`, `results/table_fit_validation.csv` |
+| Table A5. Spherical and flat architecture contrasts | `results/modes/architecture_contrasts.csv` |
+| Table A6. Mesh baselines and degree distributions | `results/modes/meshes.csv` (one row per graph, flat ensembles averaged over six meshes) |
 
-## One-run model reproducibility (≈ 5 min + verify ≈ 25 min)
+## Run the model
 
-```bash
-python model.py self-test            # incl. saved-fixture energy/modulus regression
-python model.py example --out results/example          # fresh deterministic network
-python model.py example --out results/example --verify # rerun saved fixtures:
-                                      # 2 baseline maps × 2 rules, one D2 child,
-                                      # one D1-B density network vs archived values
+`model.py` implements the Fibonacci mesh, spring and label assignments, constrained relaxation, finite-window fits and tangent-space curvature. The same assignment and stiffness rules apply to the periodic networks. Stiff and soft are prescribed mechanical classes. `SEEDED` identifies active-front clustered maps and `SPONTANEOUS` identifies uniformly random maps. Replicates are indexed from zero. The study and map identifiers in the spherical input files also serve as join keys for the raw data.
+
+```sh
+python model.py self-test
+python model.py example --out results/example --verify
+python model.py run --phi 0.5 --pattern SEEDED --rep 0 --set B --rule harmonic
 ```
 
-`example` regenerates the representative φ=0.50, set-B harmonic clustered
-network from the archived seed recipe and records configuration, seed, code
-hash and environment in `results/example/summary.json`; `--verify` proves the
-freshly generated labels are *identical* to the archived realisation and that
-relaxed energy curves, F2 moduli, class strains, the shuffled child and the
-coordination-matched network all reproduce (documented tolerances ~10⁻⁶ kJ/mol
-and 0.01 mN/m; observed agreement is ~10⁻¹²). `python model.py run --phi …
---pattern … --rep … --set {A,B} --rule …` runs any explicit setting. The full
-192-evaluation campaign is available but deliberately opt-in:
-`python model.py run-full --confirm-expensive --out results/campaign`
-(hours of CPU).
+The self-test compares energies, gradients and moduli to saved reference states. Installing OpenMM also enables an independent energy and force comparison. The example writes its settings, seed, code hash and results to `results/example/`. To compute the 192 spherical factorial evaluations, use `python model.py run-full --confirm-expensive --out results/campaign`.
 
-## Paper-to-data map
+### Periodic meshes and dilation modes
 
-| Manuscript item | Source | Command |
-|---|---|---|
-| Fig. 1 (a,b maps; c schematic) | `data/representative_states.npz` (saved replicate-0 maps) | `python figures.py` |
-| Fig. 2 (spatial panels, class dots, competition) | `representative_states.npz`, `results/fig2_*.csv` | `figures.py` |
-| Fig. 3 (factorial; class affine accounting) | `results/fig3_*.csv` ← `data/network_summary.csv` | `figures.py` |
-| Fig. 4 (D2 shuffle) | `data/shuffle_parents.csv`, `shuffle_children.csv` | `figures.py` |
-| Fig. 5 (D1 density controls) | `data/density_controls.csv` | `figures.py` |
-| Figs. S1–S3 | `data/fit_and_tangent_checks.csv`, `local_mechanics.csv` | `figures.py` |
-| Table 1 + forces/displacements | `data/local_mechanics.csv` | `analysis.py build` |
-| Tables S1–S4 | `strain_curves.csv`, `network_summary.csv`, `shuffle_*.csv`, `density_controls.csv` | `analysis.py build` |
+The following commands reproduce the periodic geometries and mode calculations from the seed recipes. A dense diagonalisation runs for each weighted network in the spectral ensemble. Set the process count with `--workers` and give each process one BLAS thread.
 
-Independent sample sizes: 12 maps per architecture at baseline (192 crossed
-evaluations on 48 maps); 4 maps per architecture for each density control;
-3 parent maps per architecture for D2 (36 dependent children, averaged within
-parent before contrasts). Two uniform-stiffness controls and 12 numerical
-validation repeats are labelled as methodological checks in
-`fit_and_tangent_checks.csv` / `network_summary.csv` and excluded from
-inferential samples.
+```sh
+export OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 OMP_NUM_THREADS=1
+python periodic_control.py --workers 4
+python modes.py sweep --workers 4
+python modes.py spectra --workers 4
+python modes.py forces --workers 4
+python modes.py band
+python analysis.py modes
+python figures.py --group modes
+```
 
-Canonical data files: `network_summary.csv` (194 rows: 192 factorial + 2
-labelled uniform), `strain_curves.csv` (306 × 9 relaxed/affine energies and
-polyhedral areas — enables every F1/F2/F3 refit), `local_mechanics.csv` (576
-map×rule×strain×bond-class rows with node-class displacement and compressed
-fractions), `shuffle_parents.csv` / `shuffle_children.csv` (12 / 36 rows),
-`density_controls.csv` (80 rows), `fit_and_tangent_checks.csv` (5 508 fit
-records + 48 infinitesimal checks), `representative_states.npz` (saved
-networks/states, map provenance included, expected reference values), and
-`manifest.json` (schema, units, SHA-256 of every file, source hashes).
-`strain_curves.csv` is one addition to the PRD's 8-file sketch; it is what
-makes every fit in the paper independently recomputable without simulation.
+The sweep computes harmonic curvatures at four Lloyd iteration counts for seed 42. The main ensemble contains 48 spherical originals, 36 spherical shuffled children and 1,152 flat maps across two mesh families, six seeds per family, two cutoffs, two architectures, twelve replicates and two mixing rules. The six spherical parent maps evaluated under each mixing rule are already among the originals. The spectra and sweep commands resume from completed map files in `results/modes/`. For a fresh simulation with a changed mesh or parameters, move the existing `results/modes/` directory aside before running the sequence.
 
-## Scientific assumptions and limitations
+### Read the spectral results
 
-Athermal, zero-temperature minimisation; permanent bonds (frozen graph);
-every node fixed to the dilated sphere (no bending, pressure, fluidity,
-diffusion, pore formation or rupture); zero-stress reference state; two
-illustrative stiffness sets (A: 60/300, B: 210/720 mN/m) that are *not*
-calibrated plant-EV measurements; `K_rel` is an operational energy curvature
-from the zero-slope F2 fit over ε_s ≤ 0.02 (sphere-normalised), not a thermally
-sampled modulus; `L` is an operational difference, not measured dissipation.
-D2 uses n = 3 parents per architecture (conditional intervals); D1-B matches
-mean coordination but changes physical domain size — neither control is a
-continuum mesh-convergence test. Full statements in the manuscript's
-“Model and methods” and SI.
+All paths below are relative to `results/modes/`. Moduli and relaxation losses are in mN/m, eigenvalues in kJ/mol/nm², drive in (mN/m)(kJ/mol/nm²) and compliance in nm² mol/kJ.
 
-## Data availability
+| File | Contents |
+| --- | --- |
+| `meshes.csv`, `lloyd_sweep.csv` | Geometry, degree histogram (array index equals degree), bond-length variance, angular order, mean equivalent stiff-component radius and uniform-spring loss. Periodic coordinates and integer bond image shifts accompany the tables. `jitter_search_*.csv` records all amplitudes used in the uniform-loss calibration. |
+| `map_metrics.csv` | One row per weighted network. `Kaff` and `K0` are the affine and relaxed zero-strain curvatures. `L0 = Kaff − K0` and `q = K0/Kaff`. `KF2` is the finite-window estimate where measured. `Df` and `chi` give the drive and compliance, `F5` the low-mode loss fraction and `lambda50` the loss-weighted median eigenvalue. `Kpert = Kaff − Lpert` uses the uniform-stiffness inverse at the full measured drive. |
+| `spectra/` | One compressed NPZ per weighted network. Arrays give positive eigenvalues in ascending order, squared drive, modal loss, cumulative loss fraction, soft-node weight and inverse participation ratio. A child index of −1 identifies an original. Soft-node weights for shuffled children refer to the parent mask. Sums within a degenerate eigenspace are invariant to the choice of basis. |
+| `drive_fields.csv`, `spherical_rank_band.csv` | Geometric, disorder and signed cross contributions. The first table also reports neighbour roughness with parallel transport on the sphere. The rank-band table resolves positive-mode ranks 99–105 in the 42 harmonic spherical originals and children. |
+| `architecture_contrasts.csv`, `sphere_minus_flat.csv`, `per_mesh_contrasts.csv` | Clustered-minus-random contrasts, sphere-minus-flat differences of contrasts and contrasts conditional on each reference mesh. |
+| `group_means.csv`, `paired_shuffles.csv`, `cumulative_curves.csv` | Architecture means, paired parent–child results and cumulative curves with pointwise 95% intervals. |
 
-This repository contains the code needed for Tier-1 (all figures/tables)
-and representative Tier-2 checks. The **full raw ensemble** (~700 MB: per-map
-`network.npz`, `relaxed_positions.npz`, strain curves for all 294 saved
-realisations) is **not publicly accessible**. Users can rerun the reproducible 
-simulation to generate the dataset.

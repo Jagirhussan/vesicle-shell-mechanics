@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
 """analysis.py — tables, statistics and verification from the canonical data.
 
-Reads only ``data/`` (the small canonical package) and generates every
-manuscript-level number: condition summaries, clustered-minus-
-random contrasts with map-bootstrap intervals, class-resolved local mechanics,
-the D2 stiffness-placement counterfactual, the D1 density controls, and the
-F1/F2/F3 / tangent-space estimator checks.  It never starts a simulation.
+The build command reads the spherical energy curves and map-level data to
+compute factorial, local, shuffle and density contrasts. The modes command
+summarises the saved spherical and flat spectra and their mesh controls.
 
 Statistical unit: the label map (12 per architecture at baseline, 4 for the
 density controls, 3 parent maps per architecture for D2).  Harmonic and
@@ -26,12 +24,14 @@ Commands:
         records; recompute representative-map local statistics and the
         infinitesimal tangent curvature.  Exits nonzero on any failure.
     python analysis.py build --data data --out results
-        regenerate all tables and figure source CSVs; compare headline values
-        against the published manuscript numbers (tolerance reflects stored
+        regenerate the spherical tables and figure source CSVs; compare values
+        against the manuscript tables (tolerance reflects stored
         rounding) and exit nonzero on a discrepancy.
+    python analysis.py modes
+        rebuild mesh baselines and spectral summaries from results/modes/.
     python analysis.py validate-raw --archive PATH --out results
         optional slow mode: recompute relaxed energies from a raw archive
-        (the DOI-pending source_snapshot layout) and compare with the shipped
+        (the source_snapshot directory layout) and compare with the shipped
         curves.  Emits NOT_VERIFIED when the archive is unavailable.
 """
 
@@ -52,10 +52,9 @@ BOOTSTRAP_SEED = 20261020
 BOOTSTRAP_DRAWS = 15000
 CLASS_NAMES = list(model.CLASS_NAMES)
 
-# Published manuscript values (tables), used ONLY as regression
-# references for the acceptance cross-check; every reported value is
-# recomputed from data first.  Tolerances reflect stored rounding.
-PUBLISHED = {
+# Reference values for the spherical tables. All estimates are computed
+# from the data before comparison. Tolerances reflect manuscript rounding.
+REFERENCE_VALUES = {
     "factorial": {  # (phi, set, rule): (dK_aff, dL, dK_rel, ci_lo, ci_hi)
         (0.15, "A", "harmonic"): (7.03, 7.20, -0.18, -0.47, 0.13),
         (0.15, "A", "arithmetic"): (0.02, 5.56, -5.54, -5.97, -5.08),
@@ -344,7 +343,7 @@ def build(data: Path, out: Path) -> None:
         index=["phi", "stiffness_set", "rule"], columns="metric",
         values=["estimate", "ci_lo", "ci_hi"]).to_csv(out / "table_factorial.csv")
 
-    # ------------------------------------------- local mechanics (Table 1) ---
+    # ------------------------------------------- local mechanics (Table 3) ---
     rows = []
     for keys, grp in lm.groupby(["phi", "interface_rule", "epsilon_s", "bond_class"]):
         for metric, col in (("strain_mean", "strain_mean"),
@@ -371,7 +370,7 @@ def build(data: Path, out: Path) -> None:
     forces[["rule", "bond_class", "mean_clustered", "mean_random"]].to_csv(
         out / "table_local_force.csv", index=False)
 
-    # --------------------------------------------------- shuffle D2 (Table S3)
+    # --------------------------------------------------- shuffle D2 (Table A2)
     sh_rows = []
     for rule, grp in sp.groupby("interface_rule"):
         for state, col in (("original", "L_mNm"), ("null", "L_null_mean_mNm"),
@@ -382,7 +381,7 @@ def build(data: Path, out: Path) -> None:
     shuffle_contrasts.to_csv(out / "shuffle_contrasts.csv", index=False)
     shuffle_contrasts.to_csv(out / "table_shuffle.csv", index=False)
 
-    # --------------------------------------------------- density D1 (Table S4)
+    # --------------------------------------------------- density D1 (Table A3)
     dens_rows = []
     for keys, grp in dc.groupby(["construction", "rho_nodes_per_nm2", "interface_rule"]):
         for metric, col in (("K_aff", "K_aff_mNm"), ("K_rel", "K_rel_F2_mNm"),
@@ -396,7 +395,7 @@ def build(data: Path, out: Path) -> None:
         ["construction", "rho", "rule", "estimate", "ci_lo", "ci_hi",
          "n_clustered"]].to_csv(out / "table_density.csv", index=False)
 
-    # ----------------------------------------- fit sensitivity (Table S1) ---
+    # ----------------------------------------- fit sensitivity (Table A4) ---
     fsp = fits[fits.measure == "sphere"]  # all 306 saved evaluations
     base = fsp[np.isclose(fsp.window, 0.02) & (fsp.model == "F1")].set_index("setting_id")
     fit_rows = []
@@ -426,17 +425,17 @@ def build(data: Path, out: Path) -> None:
     merged.to_csv(out / "tangent_crosscheck.csv", index=False)
 
     # ------------------------------------------------------ figure sources ---
-    fig2 = lm[np.isclose(lm.epsilon_s, 0.02) & np.isclose(lm.phi, 0.5)]
-    fig2[["setting_id", "pattern", "interface_rule", "bond_class", "strain_mean",
+    local_maps = lm[np.isclose(lm.epsilon_s, 0.02) & np.isclose(lm.phi, 0.5)]
+    local_maps[["setting_id", "pattern", "interface_rule", "bond_class", "strain_mean",
           "force_kJmol_nm_mean", "soft_disp_rms_nm", "stiff_disp_rms_nm",
-          "compressed_fraction"]].to_csv(out / "fig2_class_means.csv", index=False)
-    contrasts[np.isclose(contrasts.phi, 0.5)].to_csv(out / "fig2_contrasts.csv",
+          "compressed_fraction"]].to_csv(out / "fig3_class_means.csv", index=False)
+    contrasts[np.isclose(contrasts.phi, 0.5)].to_csv(out / "fig3_local_contrasts.csv",
                                                      index=False)
-    contrasts.to_csv(out / "fig3_contrasts.csv", index=False)
+    contrasts.to_csv(out / "fig2_factorial_contrasts.csv", index=False)
     fac[(fac.phi == 0.5) & (fac.stiffness_set == "B")].groupby(
         ["interface_rule", "pattern"])[
         ["K_aff_soft_mNm", "K_aff_stiff_mNm", "K_aff_interface_mNm"]].mean().to_csv(
-        out / "fig3_affine_classes.csv")
+        out / "fig2_affine_classes.csv")
     sp.to_csv(out / "fig4_parents.csv", index=False)
     sc = pd.read_csv(data / "shuffle_children.csv")
     sc[["parent_assignment_id", "parent_pattern", "shuffle_id", "interface_rule",
@@ -449,17 +448,8 @@ def build(data: Path, out: Path) -> None:
         ["construction", "rho_nodes_per_nm2"]).domain_mean_r_eq_nm.mean().to_csv(
         out / "fig5_domain_radius.csv")
     density_contrasts.to_csv(out / "fig5_contrasts.csv", index=False)
-    fits[(fits.study_id == "stage2_main") & np.isclose(fits.phi, 0.5)
-         & (fits.stiffness_set == "B") & (fits.measure == "sphere")][
-        ["setting_id", "pattern", "interface_rule", "model", "window",
-         "K_mNm"]].to_csv(out / "figS01_fits.csv", index=False)
-    local_contrasts.to_csv(out / "figS02_local_contrasts.csv", index=False)
-    lm[np.isclose(lm.epsilon_s, 0.02) & np.isclose(lm.phi, 0.5)][
-        ["setting_id", "pattern", "interface_rule", "bond_class", "replicate", "phi",
-         "strain_q05", "strain_median", "strain_q95", "strain_mean"]].to_csv(
-        out / "figS03_distributions.csv", index=False)
 
-    # ---------------------------------------------- acceptance cross-check ---
+    # ---------------------------------------------- manuscript cross-check ---
     report = []
     ok_all = True
 
@@ -471,7 +461,7 @@ def build(data: Path, out: Path) -> None:
                        "published": want, "abs_diff": round(abs(got - want), 6),
                        "tolerance": tol, "pass": bool(good)})
 
-    for (phi, sset, rule), (ka, dl, kr, lo, hi) in PUBLISHED["factorial"].items():
+    for (phi, sset, rule), (ka, dl, kr, lo, hi) in REFERENCE_VALUES["factorial"].items():
         gg = contrasts[np.isclose(contrasts.phi, phi)
                        & (contrasts.stiffness_set == sset) & (contrasts.rule == rule)]
         cmp(f"factorial dK_aff phi={phi} {sset} {rule}",
@@ -487,24 +477,24 @@ def build(data: Path, out: Path) -> None:
     g = fac[(fac.phi == 0.5) & (fac.stiffness_set == "B")
             & (fac.interface_rule == "harmonic")]
     cmp("primary K_rel clustered mean", g[g.pattern == "SEEDED"].K_rel_F2_mNm.mean(),
-        PUBLISHED["primary_means"]["clustered"], 0.02)
+        REFERENCE_VALUES["primary_means"]["clustered"], 0.02)
     cmp("primary K_rel random mean",
         g[g.pattern == "SPONTANEOUS"].K_rel_F2_mNm.mean(),
-        PUBLISHED["primary_means"]["random"], 0.02)
-    for (rule, bclass), (mc, mr, d, lo, hi) in PUBLISHED["local_strain"].items():
+        REFERENCE_VALUES["primary_means"]["random"], 0.02)
+    for (rule, bclass), (mc, mr, d, lo, hi) in REFERENCE_VALUES["local_strain"].items():
         gg = primary[(primary.rule == rule) & (primary.bond_class == bclass)]
         cmp(f"local {rule} {bclass} clustered %", gg.mean_clustered.iloc[0] * 100, mc, 0.002)
         cmp(f"local {rule} {bclass} random %", gg.mean_random.iloc[0] * 100, mr, 0.002)
         cmp(f"local {rule} {bclass} diff pp", gg.estimate.iloc[0] * 100, d, 0.002)
         cmp(f"local {rule} {bclass} lo", gg.ci_lo.iloc[0] * 100, lo, 0.002)
         cmp(f"local {rule} {bclass} hi", gg.ci_hi.iloc[0] * 100, hi, 0.002)
-    for (rule, bclass), (fc, fr) in PUBLISHED["local_force"].items():
+    for (rule, bclass), (fc, fr) in REFERENCE_VALUES["local_force"].items():
         gg = forces[(forces.rule == rule) & (forces.bond_class == bclass)]
         cmp(f"local force {rule} {bclass} clustered", gg.mean_clustered.iloc[0], fc, 0.002)
         cmp(f"local force {rule} {bclass} random", gg.mean_random.iloc[0], fr, 0.002)
     disp = lm[np.isclose(lm.epsilon_s, 0.02) & np.isclose(lm.phi, 0.5)
               & (lm.interface_rule == "harmonic")]
-    (lo_c, hi_c), (lo_r, hi_r) = PUBLISHED["node_disp_rms"]["harmonic"]
+    (lo_c, hi_c), (lo_r, hi_r) = REFERENCE_VALUES["node_disp_rms"]["harmonic"]
     clustered = disp[disp.pattern == "SEEDED"]
     random = disp[disp.pattern == "SPONTANEOUS"]
     ok_all &= (lo_c - 1e-3 <= clustered.soft_disp_rms_nm.mean() <= hi_c + 1e-3
@@ -527,14 +517,14 @@ def build(data: Path, out: Path) -> None:
                                 <= hi_r + 1e-3
                                 and lo_r - 1e-3 <= random.stiff_disp_rms_nm.mean()
                                 <= hi_r + 1e-3)})
-    for rule, (o, n, e, lo, hi) in PUBLISHED["shuffle"].items():
+    for rule, (o, n, e, lo, hi) in REFERENCE_VALUES["shuffle"].items():
         gg = shuffle_contrasts[shuffle_contrasts.rule == rule].set_index("state")
         cmp(f"shuffle {rule} original", gg.loc["original", "estimate"], o, 0.02)
         cmp(f"shuffle {rule} null", gg.loc["null", "estimate"], n, 0.02)
         cmp(f"shuffle {rule} excess", gg.loc["excess", "estimate"], e, 0.02)
         cmp(f"shuffle {rule} excess lo", gg.loc["excess", "ci_lo"], lo, 0.02)
         cmp(f"shuffle {rule} excess hi", gg.loc["excess", "ci_hi"], hi, 0.02)
-    for (cons, rho, rule), (kr, lo, hi) in PUBLISHED["density"].items():
+    for (cons, rho, rule), (kr, lo, hi) in REFERENCE_VALUES["density"].items():
         gg = density_contrasts[(density_contrasts.construction == cons)
                                & np.isclose(density_contrasts.rho, rho)
                                & (density_contrasts.rule == rule)
@@ -542,30 +532,30 @@ def build(data: Path, out: Path) -> None:
         cmp(f"density {cons} rho={rho} {rule}", gg.estimate.iloc[0], kr, 0.02)
         cmp(f"density {cons} rho={rho} {rule} lo", gg.ci_lo.iloc[0], lo, 0.02)
         cmp(f"density {cons} rho={rho} {rule} hi", gg.ci_hi.iloc[0], hi, 0.02)
-    for (m, w), dev in PUBLISHED["fit_sensitivity"].items():
+    for (m, w), dev in REFERENCE_VALUES["fit_sensitivity"].items():
         got = table_fits[(table_fits.model == m)
                          & np.isclose(table_fits.window, w)].max_abs_dev_mNm.iloc[0]
         cmp(f"fit sensitivity {m} w={w}", got, dev, 0.005)
     cmp("tangent max |F2-K0|", tang["max_abs_diff_F2_vs_tangent_mNm"],
-        PUBLISHED["tangent"]["max_diff_F2"], 0.002)
+        REFERENCE_VALUES["tangent"]["max_diff_F2"], 0.002)
     cmp("tangent contrast harmonic", tang["contrast_harmonic_mNm"],
-        PUBLISHED["tangent"]["contrast_harmonic"], 0.02)
+        REFERENCE_VALUES["tangent"]["contrast_harmonic"], 0.02)
     cmp("tangent contrast arithmetic", tang["contrast_arithmetic_mNm"],
-        PUBLISHED["tangent"]["contrast_arithmetic"], 0.02)
+        REFERENCE_VALUES["tangent"]["contrast_arithmetic"], 0.02)
 
     ver = pd.DataFrame(report)
-    ver.to_csv(out / "acceptance_crosscheck.csv", index=False)
+    ver.to_csv(out / "manuscript_crosscheck.csv", index=False)
     n_pass = int(ver["pass"].sum())
-    print(ver.to_string(index=False))
-    print(f"acceptance cross-check: {n_pass}/{len(ver)} pass")
+    print(f"manuscript cross-check: {n_pass}/{len(ver)} pass")
     (out / "verification_summary.json").write_text(json.dumps(
         {"n_checks": len(ver), "n_pass": n_pass, "all_passed": bool(ok_all),
          "tangent": tang,
          "bootstrap": {"seed": BOOTSTRAP_SEED, "draws": BOOTSTRAP_DRAWS,
                        "identity_max_dev_mNm": id_dev}}, indent=2))
     if not ok_all:
-        print("ACCEPTANCE FAILED — discrepancies listed above; see "
-              "acceptance_crosscheck.csv")
+        print(ver.loc[~ver["pass"]].to_string(index=False))
+        print("MANUSCRIPT CROSS-CHECK FAILED — discrepancies listed above; see "
+              "manuscript_crosscheck.csv")
         sys.exit(1)
     print(f"BUILD PASSED — tables and figure sources written to {out}")
 
@@ -577,8 +567,7 @@ def validate_raw(archive, data: Path, out: Path) -> None:
     Without an accessible archive this emits NOT_VERIFIED (never a pass).
     """
     if archive is None or not Path(archive).exists():
-        print("NOT_VERIFIED: no raw archive provided/accessible "
-              "(public DOI deposit pending author approval)")
+        print("NOT_VERIFIED: supply --archive with a local raw snapshot")
         return
     root = Path(archive)
     cm = root / "data" / "derived" / "canonical_moduli.csv"
@@ -623,6 +612,9 @@ def main(argv=None) -> int:
     b = sub.add_parser("build", help="regenerate tables and figure sources")
     b.add_argument("--data", default="data")
     b.add_argument("--out", default="results")
+    m = sub.add_parser("modes", help="summarise saved mesh and mode ensembles")
+    m.add_argument("--data", default="data", help="spherical reference tables")
+    m.add_argument("--mesh-only", action="store_true", help="rebuild mesh and Lloyd sweep tables only")
     v = sub.add_parser("validate-raw", help="optional slow raw-archive check")
     v.add_argument("--archive", default=None)
     v.add_argument("--data", default="data")
@@ -632,6 +624,9 @@ def main(argv=None) -> int:
         check(Path(args.data))
     elif args.cmd == "build":
         build(Path(args.data), Path(args.out))
+    elif args.cmd == "modes":
+        import spectral_analysis
+        spectral_analysis.build(Path(args.data), mesh_only=args.mesh_only)
     elif args.cmd == "validate-raw":
         Path(args.out).mkdir(parents=True, exist_ok=True)
         validate_raw(args.archive, Path(args.data), Path(args.out))

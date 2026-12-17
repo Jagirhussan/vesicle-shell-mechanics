@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """model.py — athermal spherical spring-network mechanics.
 
-The model is an idealised, athermal, permanently bonded central-force graph
-on a sphere.  It is NOT a membrane molecular-dynamics model, a validated
-constitutive model of plant extracellular vesicles, or a predictor of
-delivery performance.  "Stiff"/"soft" are mechanical node classes, not
-measured lipid phases, and the node fraction is not a molar fraction.
+Compact, self-contained implementation of the numerical model of
 
-Physics:
+    "Clustering-induced softening through non-affine relaxation in
+     heterogeneous spherical networks".
+
+The model is an idealised, athermal, permanently bonded central-force graph
+on a sphere.  The stiff and soft labels specify mechanical node classes.
+The labelled fraction counts nodes.
+
+Physics (manuscript "Model and methods"):
   * N = int(4*pi*R0^2*rho) nodes on a deterministic Fibonacci sphere, R0=20 nm.
   * Frozen spring graph: all node pairs with reference chord length <= cutoff
     (2.5 nm at baseline), lexicographically sorted; rest lengths are the
@@ -29,8 +32,8 @@ Physics:
     infinitesimal tangent-space curvature (constrained Hessian / LSMR) is
     provided as a check.
 
-numpy/scipy are required.  OpenMM is optional and is used solely for an
-energy/force spot check.
+Only numpy/scipy are required.  OpenMM is optional and is used solely for an
+energy/force spot check; it is never the minimiser.
 
 Command line:
     python model.py self-test [--data DIR]   deterministic checks (exits nonzero on failure)
@@ -41,6 +44,9 @@ Command line:
     python model.py run-full --confirm-expensive --out DIR
                               full 192-evaluation baseline campaign (hours)
 
+Baseline maps use master seed 20261017. Stiffness shuffles and density maps
+use 20261019. Relaxation starts from the affine state at each strain, with
+projected-gradient RMS tolerance 1e-6 kJ/mol/nm and radial tolerance 1e-8 nm.
 """
 
 from __future__ import annotations
@@ -63,7 +69,7 @@ from scipy.spatial import ConvexHull, cKDTree
 __version__ = "1.0.0"
 
 # ------------------------------------------------------------------ constants
-C_MNM_PER_OMM = 1.660539        # mN/m per kJ/mol/nm^2 
+C_MNM_PER_OMM = 1.660539        # mN/m per kJ/mol/nm^2 (paper Eq. units)
 SPRING_SCALE = 0.5              # retained model convention in k_b
 R0_NM = 20.0
 STIFFNESS_SETS = {"A": (60.0, 300.0), "B": (210.0, 720.0)}   # (soft, stiff) mN/m
@@ -73,8 +79,8 @@ BASE_GROWTH_NM = 2.0
 STRAINS = np.array([0.0, 0.0025, 0.005, 0.0075, 0.01, 0.015, 0.02, 0.03, 0.04])
 FIT_WINDOWS = (0.01, 0.02, 0.04)
 PRIMARY_WINDOW = 0.02
-MAP_MASTER_SEED = 20261017      # baseline phase maps
-CONTROL_MASTER_SEED = 20261019  # D2 shuffles and D1 density maps
+MAP_MASTER_SEED = 20261017      # baseline label maps
+CONTROL_MASTER_SEED = 20261019  # stiffness shuffles and density controls
 PATTERN_ID = {"SEEDED": 0, "SPONTANEOUS": 1}
 SOFT, STIFF = 0, 1              # node labels
 CLASS_SOFT_SOFT, CLASS_STIFF_STIFF, CLASS_INTERFACE = 0, 1, 2
@@ -155,14 +161,15 @@ def derive_map_seed(replicate: int, phi: float, pattern: str,
 
 
 def assign_labels(xyz0: np.ndarray, phi: float, pattern: str, rng: np.random.Generator,
-                  growth_radius_nm: float = BASE_GROWTH_NM) -> np.ndarray:
+                  growth_radius_nm: float = BASE_GROWTH_NM, *, tree=None) -> np.ndarray:
     """Node labels (1 = stiff) with exactly int(N*phi) stiff nodes.
 
     SPONTANEOUS: uniform random choice without replacement.
     SEEDED: max(3, N//25) random seeds; repeatedly a random active-front entry
     converts its unlabelled neighbours within ``growth_radius_nm`` (in query
     list order) until the target count is reached; an entry with no growth is
-    popped; any shortfall is filled uniformly. 
+    popped; any shortfall is filled uniformly. Supply a periodic cKDTree in
+    the flat cell to use minimum-image growth distances.
     """
     n = xyz0.shape[0]
     n_target = int(n * phi)
@@ -179,7 +186,8 @@ def assign_labels(xyz0: np.ndarray, phi: float, pattern: str, rng: np.random.Gen
         assert int(labels.sum()) == n_target
         return labels
 
-    tree = cKDTree(xyz0)
+    if tree is None:
+        tree = cKDTree(xyz0)
     n_seeds = max(3, int(n / 25))
     seeds = rng.choice(n, n_seeds, replace=False)
     labels[seeds] = 1
@@ -459,6 +467,18 @@ def fit_modulus(strains, energies, window, model="F2",
 
 
 # ------------------------------------------- infinitesimal tangent-space check
+def tangent_bases(x: np.ndarray) -> np.ndarray:
+    """Orthonormal tangent axes for each reference sphere node, shape (N,3,2)."""
+    n = len(x)
+    normal = x / np.linalg.norm(x, axis=1)[:, None]
+    ref = np.tile([0.0, 0.0, 1.0], (n, 1))
+    ref[np.abs(normal[:, 2]) > 0.9] = [0, 1, 0]
+    t1 = np.cross(normal, ref)
+    t1 /= np.linalg.norm(t1, axis=1)[:, None]
+    t2 = np.cross(normal, t1)
+    return np.stack([t1, t2], axis=2)
+
+
 def tangent_curvature(net: SpringNetwork, xyz0: np.ndarray,
                       radius_nm: float = R0_NM) -> dict:
     """Zero-strain constrained-Hessian curvature via sparse least squares.
@@ -468,19 +488,13 @@ def tangent_curvature(net: SpringNetwork, xyz0: np.ndarray,
     d_b = l0_b/2 + r_hat_b . (T_i v_i - T_j v_j).  Minimising
     sum_b k_b d_b^2 over v (rotations are null modes) yields
         K0 = K_aff - (c/A0) f^T H^+ f,  H = C^T W C, f = C^T W d,
-    solved here with LSMR on the weighted least-squares form.
-    Returns K0 in mN/m plus convergence diagnostics.
+    solved here with LSMR on the weighted least-squares form (Eq. S1/S2 of the
+    paper).  Returns K0 in mN/m plus convergence diagnostics.
     """
     x = np.asarray(xyz0, float)
     pairs, k, l0 = net.pairs, net.k, net.l0
     n = x.shape[0]
-    normal = x / np.linalg.norm(x, axis=1)[:, None]
-    ref = np.tile([0.0, 0.0, 1.0], (n, 1))
-    ref[np.abs(normal[:, 2]) > 0.9] = [0, 1, 0]
-    t1 = np.cross(normal, ref)
-    t1 /= np.linalg.norm(t1, axis=1)[:, None]
-    t2 = np.cross(normal, t1)
-    T = np.stack([t1, t2], axis=2)                    # (N,3,2)
+    T = tangent_bases(x)
     b_hat = (x[pairs[:, 0]] - x[pairs[:, 1]]) / l0[:, None]
     bi = np.einsum("ei,eij->ej", b_hat, T[pairs[:, 0]])
     bj = -np.einsum("ei,eij->ej", b_hat, T[pairs[:, 1]])
@@ -546,7 +560,7 @@ def d1_cutoffs(scheme: str, rho: float, cutoff_nm: float = BASE_CUTOFF_NM,
     raise ValueError(scheme)
 
 
-# ------------------------------------------------------------------ Utilities
+# ------------------------------------------------------------------ Kabsch etc
 def kabsch_rotation(x_rel: np.ndarray, x_aff: np.ndarray) -> np.ndarray:
     """Proper rotation Q minimising |x_rel - x_aff Q| about the origin."""
     u, _, v = np.linalg.svd(x_rel.T @ x_aff)
